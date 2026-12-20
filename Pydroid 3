@@ -1,0 +1,457 @@
+
+# =========================================================
+# QMS PARAMETER COLLECTOR PRO 5S V1
+# IQ OPTION - PYDROID 3
+# SOMENTE LEITURA - SEM EXECUCAO DE ORDENS
+# =========================================================
+
+import time
+import csv
+import sqlite3
+import getpass
+import os
+from datetime import datetime
+from iqoptionapi.stable_api import IQ_Option
+
+# =========================================================
+# 1. CONFIGURACAO
+# =========================================================
+
+ATIVO = "EURUSD"
+TIMEFRAME = 5
+QUANTIDADE = 120
+INTERVALO_COLETA = 5
+
+HORIZONTES = [5, 10, 15, 30, 60]
+
+BANCO = "QMS_PARAMETER_COLLECTOR.db"
+ARQUIVO_CSV = "QMS_PARAMETER_DATA.csv"
+
+# =========================================================
+# 2. CONEXAO
+# =========================================================
+
+print("====================================")
+print(" QMS PARAMETER COLLECTOR PRO 5S V1")
+print("====================================")
+
+email = input("Email IQ Option: ")
+senha = getpass.getpass("Senha IQ Option: ")
+
+API = IQ_Option(email, senha)
+
+check, reason = API.connect()
+
+if not check:
+    print("Erro de conexao:", reason)
+    raise SystemExit
+
+API.change_balance("PRACTICE")
+
+print("Conectado em conta PRACTICE")
+print("Ativo:", ATIVO)
+
+# =========================================================
+# 3. BANCO DE DADOS
+# =========================================================
+
+db = sqlite3.connect(BANCO)
+
+cursor = db.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS coleta (
+
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    timestamp INTEGER UNIQUE,
+    data_hora TEXT,
+    ativo TEXT,
+
+    preco REAL,
+
+    ema5 REAL,
+    ema13 REAL,
+    direcao TEXT,
+
+    atr REAL,
+    volatilidade REAL,
+
+    corpo_percentual REAL,
+    posicao_fechamento REAL,
+
+    variacao5 REAL,
+    forca REAL,
+
+    resistencia REAL,
+    suporte REAL,
+
+    rompimento TEXT,
+    pullback TEXT,
+    rejeicao REAL,
+
+    distancia_ema5 REAL,
+    distancia_ema13 REAL,
+
+    alcance_atr REAL,
+
+    preco_5 REAL,
+    preco_10 REAL,
+    preco_15 REAL,
+    preco_30 REAL,
+    preco_60 REAL,
+
+    resultado_5 REAL,
+    resultado_10 REAL,
+    resultado_15 REAL,
+    resultado_30 REAL,
+    resultado_60 REAL
+)
+""")
+
+db.commit()
+
+# =========================================================
+# 4. CALCULOS
+# =========================================================
+
+def calcular_ema(valores, periodo):
+
+    if len(valores) < periodo:
+        return valores[-1]
+
+    resultado = sum(valores[:periodo]) / periodo
+
+    multiplicador = 2 / (periodo + 1)
+
+    for valor in valores[periodo:]:
+        resultado = (
+            valor * multiplicador +
+            resultado * (1 - multiplicador)
+        )
+
+    return resultado
+
+
+def calcular_atr(candles, periodo=14):
+
+    trs = []
+
+    for i in range(1, len(candles)):
+
+        atual = candles[i]
+        anterior = candles[i - 1]
+
+        tr = max(
+            atual["max"] - atual["min"],
+            abs(atual["max"] - anterior["close"]),
+            abs(atual["min"] - anterior["close"])
+        )
+
+        trs.append(tr)
+
+    if not trs:
+        return 0
+
+    return sum(trs[-periodo:]) / min(
+        len(trs), periodo
+    )
+
+
+def analisar(candles):
+
+    closes = [c["close"] for c in candles]
+    highs = [c["max"] for c in candles]
+    lows = [c["min"] for c in candles]
+
+    atual = candles[-1]
+
+    preco = atual["close"]
+
+    ema5 = calcular_ema(closes, 5)
+    ema13 = calcular_ema(closes, 13)
+
+    atr = calcular_atr(candles)
+
+    if ema5 > ema13:
+        direcao = "ALTA"
+    elif ema5 < ema13:
+        direcao = "BAIXA"
+    else:
+        direcao = "NEUTRA"
+
+    amplitude = max(
+        atual["max"] - atual["min"],
+        0.0000001
+    )
+
+    corpo = abs(
+        atual["close"] - atual["open"]
+    )
+
+    corpo_percentual = corpo / amplitude * 100
+
+    posicao = (
+        (preco - atual["min"]) /
+        amplitude
+    ) * 100
+
+    variacao5 = preco - closes[-6]
+
+    forca = 0
+
+    if atr > 0:
+        forca = (
+            abs(variacao5) /
+            (atr * 5)
+        ) * 100
+
+    resistencia = max(highs[-21:-1])
+    suporte = min(lows[-21:-1])
+
+    if preco > resistencia:
+        rompimento = "ALTA"
+    elif preco < suporte:
+        rompimento = "BAIXA"
+    else:
+        rompimento = "NENHUM"
+
+    distancia5 = (
+        abs(preco - ema5) /
+        max(abs(ema5), 0.0000001)
+    ) * 100
+
+    distancia13 = (
+        abs(preco - ema13) /
+        max(abs(ema13), 0.0000001)
+    ) * 100
+
+    pullback = "NENHUM"
+
+    if distancia5 <= 0.10 or distancia13 <= 0.10:
+
+        if direcao == "ALTA":
+            pullback = "ALTA"
+
+        elif direcao == "BAIXA":
+            pullback = "BAIXA"
+
+    rejeicao = max(
+        (preco - atual["min"]) / amplitude * 100,
+        (atual["max"] - preco) / amplitude * 100
+    )
+
+    return {
+        "preco": preco,
+        "ema5": ema5,
+        "ema13": ema13,
+        "direcao": direcao,
+        "atr": atr,
+        "volatilidade": amplitude,
+        "corpo": corpo_percentual,
+        "posicao": posicao,
+        "variacao": variacao5,
+        "forca": forca,
+        "resistencia": resistencia,
+        "suporte": suporte,
+        "rompimento": rompimento,
+        "pullback": pullback,
+        "rejeicao": rejeicao,
+        "distancia5": distancia5,
+        "distancia13": distancia13,
+        "alcance": atr * 2.5
+    }
+
+
+# =========================================================
+# 5. REGISTRO DAS OBSERVACOES
+# =========================================================
+
+def registrar(timestamp, dados):
+
+    agora = datetime.now().strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+
+    cursor.execute("""
+    INSERT OR IGNORE INTO coleta (
+
+        timestamp, data_hora, ativo, preco,
+        ema5, ema13, direcao,
+        atr, volatilidade,
+        corpo_percentual, posicao_fechamento,
+        variacao5, forca,
+        resistencia, suporte,
+        rompimento, pullback, rejeicao,
+        distancia_ema5, distancia_ema13,
+        alcance_atr
+
+    ) VALUES (
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    )
+    """, (
+        timestamp, agora, ATIVO, dados["preco"],
+        dados["ema5"], dados["ema13"],
+        dados["direcao"],
+        dados["atr"], dados["volatilidade"],
+        dados["corpo"], dados["posicao"],
+        dados["variacao"], dados["forca"],
+        dados["resistencia"], dados["suporte"],
+        dados["rompimento"], dados["pullback"],
+        dados["rejeicao"],
+        dados["distancia5"], dados["distancia13"],
+        dados["alcance"]
+    ))
+
+    db.commit()
+
+
+# =========================================================
+# 6. VALIDACAO DOS ALCANCES
+# =========================================================
+
+def atualizar_resultados(preco_atual, agora):
+
+    for segundos in HORIZONTES:
+
+        coluna_preco = "preco_" + str(segundos)
+        coluna_resultado = "resultado_" + str(segundos)
+
+        cursor.execute(f"""
+        UPDATE coleta
+
+        SET {coluna_preco} = ?,
+
+            {coluna_resultado} =
+            (? - preco) / preco * 100
+
+        WHERE timestamp <= ?
+        AND timestamp + ? <= ?
+        AND {coluna_preco} IS NULL
+        """, (
+            preco_atual,
+            preco_atual,
+            agora - segundos,
+            0,
+            agora
+        ))
+
+    db.commit()
+
+
+# =========================================================
+# 7. EXPORTACAO CSV
+# =========================================================
+
+def exportar_csv():
+
+    cursor.execute("SELECT * FROM coleta")
+
+    colunas = [
+        descricao[0]
+        for descricao in cursor.description
+    ]
+
+    with open(
+        ARQUIVO_CSV,
+        "w",
+        newline="",
+        encoding="utf-8"
+    ) as arquivo:
+
+        escritor = csv.writer(arquivo)
+
+        escritor.writerow(colunas)
+        escritor.writerows(cursor.fetchall())
+
+
+# =========================================================
+# 8. CICLO DE COLETA
+# =========================================================
+
+ultimo_timestamp = None
+
+print("\nIniciando coleta...")
+print("Pressione CTRL+C para encerrar.\n")
+
+try:
+
+    while True:
+
+        agora = int(time.time())
+
+        candles = API.get_candles(
+            ATIVO,
+            TIMEFRAME,
+            QUANTIDADE,
+            time.time()
+        )
+
+        if not candles or len(candles) < 30:
+
+            print("Aguardando candles...")
+            time.sleep(INTERVALO_COLETA)
+            continue
+
+        candles = sorted(
+            candles,
+            key=lambda c: c["from"]
+        )
+
+        # Ultimo candle fechado
+        fechados = candles[:-1]
+
+        if len(fechados) < 30:
+            time.sleep(INTERVALO_COLETA)
+            continue
+
+        candle = fechados[-1]
+
+        timestamp = candle["from"]
+
+        preco_atual = candles[-1]["close"]
+
+        # Atualiza resultados futuros
+        atualizar_resultados(
+            preco_atual,
+            agora
+        )
+
+        # Evita duplicar observacoes
+        if timestamp != ultimo_timestamp:
+
+            dados = analisar(fechados)
+
+            registrar(
+                timestamp,
+                dados
+            )
+
+            ultimo_timestamp = timestamp
+
+            print(
+                datetime.now().strftime("%H:%M:%S"),
+                "| PRECO:", round(dados["preco"], 5),
+                "| TENDENCIA:", dados["direcao"],
+                "| FORCA:", round(dados["forca"], 2),
+                "| ATR:", round(dados["atr"], 6),
+                "| ROMPIMENTO:", dados["rompimento"],
+                "| PULLBACK:", dados["pullback"]
+            )
+
+        time.sleep(INTERVALO_COLETA)
+
+except KeyboardInterrupt:
+
+    print("\nEncerrando coleta...")
+
+finally:
+
+    exportar_csv()
+
+    db.close()
+
+    print("Coleta finalizada.")
+    print("Banco:", BANCO)
+    print("CSV:", ARQUIVO_CSV)
