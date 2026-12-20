@@ -1,0 +1,147 @@
+
+instrument {
+    name = "QMS SIGNAL PRO 5S V2",
+    short_name = "QMS SIGNAL V2",
+    icon = "indicators:EMA",
+    overlay = true
+}
+
+-- =================================
+-- CONFIGURACOES
+-- =================================
+
+input_group {
+    "MEDIAS",
+    ema_curta = input(5, "EMA Curta", input.integer, 2, 20),
+    ema_longa = input(13, "EMA Longa", input.integer, 5, 50)
+}
+
+input_group {
+    "FORCA DO CANDLE",
+    corpo_minimo = input(25, "Corpo minimo %", input.integer, 5, 90)
+}
+
+input_group {
+    "CORES",
+    cor_compra = input {
+        default = "#00E676",
+        type = input.color
+    },
+    cor_venda = input {
+        default = "#FF1744",
+        type = input.color
+    }
+}
+
+-- =================================
+-- MEDIAS MOVEIS
+-- =================================
+
+media_curta = ema(close, ema_curta)
+media_longa = ema(close, ema_longa)
+
+-- =================================
+-- FORCA DO CANDLE
+-- =================================
+
+amplitude = max(high - low, 0.000001)
+
+corpo = abs(close - open)
+
+forca = corpo / amplitude * 100
+
+candle_comprador =
+    close > open and
+    forca >= corpo_minimo
+
+candle_vendedor =
+    close < open and
+    forca >= corpo_minimo
+
+-- =================================
+-- DIRECAO DA TENDENCIA
+-- =================================
+
+alta =
+    media_curta > media_longa and
+    close > media_curta
+
+baixa =
+    media_curta < media_longa and
+    close < media_curta
+
+-- =================================
+-- CONFIRMACAO DE MOMENTUM
+-- =================================
+
+momento_alta =
+    close > close[1]
+
+momento_baixa =
+    close < close[1]
+
+-- =================================
+-- SINAL BRUTO
+-- =================================
+
+sinal_compra =
+    alta and
+    candle_comprador and
+    momento_alta
+
+sinal_venda =
+    baixa and
+    candle_vendedor and
+    momento_baixa
+
+-- =================================
+-- EVITAR REPETICAO
+-- =================================
+
+compra_nova =
+    sinal_compra and
+    not sinal_compra[1]
+
+venda_nova =
+    sinal_venda and
+    not sinal_venda[1]
+
+-- =================================
+-- SINAIS NO GRAFICO
+-- =================================
+
+plot_shape(
+    compra_nova,
+    "COMPRAR",
+    shape_style.triangleup,
+    shape_size.large,
+    cor_compra,
+    shape_location.belowbar
+)
+
+plot_shape(
+    venda_nova,
+    "VENDER",
+    shape_style.triangledown,
+    shape_size.large,
+    cor_venda,
+    shape_location.abovebar
+)
+
+-- =================================
+-- MEDIAS VISUAIS
+-- =================================
+
+plot(
+    media_curta,
+    "EMA 5",
+    "#2196FF",
+    1
+)
+
+plot(
+    media_longa,
+    "EMA 13",
+    "#A020F0",
+    2
+)
