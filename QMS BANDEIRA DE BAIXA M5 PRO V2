@@ -1,0 +1,268 @@
+
+instrument {
+    name = "QMS BANDEIRA DE BAIXA M5 PRO V2",
+    short_name = "QMS BEAR FLAG V2",
+    overlay = true
+}
+
+-- =========================================
+-- 1. CONFIGURACOES
+-- =========================================
+
+input_group {
+    "Tendencia",
+    periodo_rapida = input(5, "EMA rapida", input.integer, 1, 50),
+    periodo_lenta = input(13, "EMA lenta", input.integer, 2, 100)
+}
+
+input_group {
+    "Cores",
+    cor_rapida = input {
+        default = "#2196FF",
+        type = input.color
+    },
+    cor_lenta = input {
+        default = "#A020F0",
+        type = input.color
+    },
+    cor_impulso = input {
+        default = "#FF0000",
+        type = input.color
+    },
+    cor_bandeira = input {
+        default = "#2196FF",
+        type = input.color
+    },
+    cor_put = input {
+        default = "#A020F0",
+        type = input.color
+    }
+}
+
+-- =========================================
+-- 2. MEDIAS EXPONENCIAIS
+-- =========================================
+
+ema_rapida = ema(close, periodo_rapida)
+ema_lenta = ema(close, periodo_lenta)
+
+-- =========================================
+-- 3. TENDENCIA DE BAIXA
+-- =========================================
+
+tendencia_baixa =
+    ema_rapida < ema_lenta and
+    ema_lenta < ema_lenta[1]
+
+-- =========================================
+-- 4. IMPULSO VENDEDOR
+-- =========================================
+
+impulso_vendedor =
+    close < open and
+    close < close[1] and
+    close < ema_rapida and
+    tendencia_baixa
+
+-- =========================================
+-- 5. MEMORIA DO IMPULSO
+-- =========================================
+
+impulso_recente =
+    impulso_vendedor or
+    impulso_vendedor[1] or
+    impulso_vendedor[2] or
+    impulso_vendedor[3] or
+    impulso_vendedor[4] or
+    impulso_vendedor[5] or
+    impulso_vendedor[6] or
+    impulso_vendedor[7]
+
+-- =========================================
+-- 6. IDENTIFICACAO DA RETRACAO
+-- =========================================
+
+reteste_ema =
+    high >= ema_rapida or
+    close > close[1]
+
+retracao =
+    tendencia_baixa and
+    impulso_recente and
+    reteste_ema and
+    close < ema_lenta
+
+-- =========================================
+-- 7. MEMORIA DA RETRACAO
+-- =========================================
+
+retracao_recente =
+    retracao or
+    retracao[1] or
+    retracao[2] or
+    retracao[3] or
+    retracao[4] or
+    retracao[5]
+
+-- =========================================
+-- 8. ESTRUTURA DA BANDEIRA
+-- =========================================
+
+bandeira_baixa =
+    tendencia_baixa and
+    impulso_recente and
+    retracao_recente and
+    close < ema_lenta
+
+-- =========================================
+-- 9. ROMPIMENTO DA MINIMA
+-- =========================================
+
+rompimento_baixa =
+    close < low[1] and
+    close < low[2] and
+    close < low[3] and
+    close < open
+
+-- =========================================
+-- 10. CONFIRMACAO VENDEDORA
+-- =========================================
+
+continuidade_baixa =
+    close < ema_rapida and
+    ema_rapida < ema_lenta and
+    close < close[1]
+
+-- =========================================
+-- 11. SINAL PUT
+-- =========================================
+
+sinal_put_bruto =
+    bandeira_baixa and
+    rompimento_baixa and
+    continuidade_baixa
+
+-- =========================================
+-- 12. EVITAR SINAIS REPETIDOS
+-- =========================================
+
+sinal_put =
+    sinal_put_bruto and
+    not sinal_put_bruto[1]
+
+-- =========================================
+-- 13. CANCELAMENTO DA ESTRUTURA
+-- =========================================
+
+falha_bandeira =
+    close > ema_lenta and
+    close > close[1]
+
+-- =========================================
+-- 14. MEDIAS NO GRAFICO
+-- =========================================
+
+plot(
+    ema_rapida,
+    "EMA 5",
+    cor_rapida,
+    2
+)
+
+plot(
+    ema_lenta,
+    "EMA 13",
+    cor_lenta,
+    2
+)
+
+-- =========================================
+-- 15. MARCACAO DO IMPULSO
+-- =========================================
+
+plot_shape(
+    impulso_vendedor,
+    "IMPULSO VENDEDOR",
+    shape_style.triangledown,
+    shape_size.small,
+    cor_impulso,
+    shape_location.abovebar,
+    0,
+    "IMP"
+)
+
+-- =========================================
+-- 16. MARCACAO DA RETRACAO
+-- =========================================
+
+plot_shape(
+    retracao,
+    "RETRACAO",
+    shape_style.circle,
+    shape_size.small,
+    cor_bandeira,
+    shape_location.abovebar,
+    0,
+    "RET"
+)
+
+-- =========================================
+-- 17. MARCACAO DA BANDEIRA
+-- =========================================
+
+plot_shape(
+    bandeira_baixa and not retracao,
+    "BANDEIRA BAIXA",
+    shape_style.circle,
+    shape_size.small,
+    cor_bandeira,
+    shape_location.abovebar,
+    0,
+    "BANDEIRA"
+)
+
+-- =========================================
+-- 18. SINAL FINAL PUT
+-- =========================================
+
+plot_shape(
+    sinal_put,
+    "PUT BANDEIRA",
+    shape_style.triangledown,
+    shape_size.large,
+    cor_put,
+    shape_location.abovebar,
+    0,
+    "PUT"
+)
+
+-- =========================================
+-- 19. MARCACAO DE FALHA
+-- =========================================
+
+plot_shape(
+    falha_bandeira and impulso_recente,
+    "FALHA DA ESTRUTURA",
+    shape_style.circle,
+    shape_size.small,
+    "#808080",
+    shape_location.abovebar,
+    0,
+    "FALHA"
+)
+
+-- =========================================
+-- 20. DIRECAO FINAL
+-- =========================================
+
+direcao_mercado = iff(
+    tendencia_baixa,
+    -1,
+    0
+)
+
+sinal_final = iff(
+    sinal_put,
+    -1,
+    0
+)
